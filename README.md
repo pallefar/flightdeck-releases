@@ -27,10 +27,11 @@ This repository holds **releases only, no code**. The source code is private.
 ## Updates
 
 - **AI Innovation Lab** updates itself from the pre-release `ai-innovation-lab-updates` in this repository: signed with the Lab's update key, checked (signature and SHA-256) before it installs. No account or token needed.
-- **FlightDeck Companion**: this public installer carries no access token and no modules. Add your read-only token in *Settings → Updates* (ask your FlightDeck administrator) or choose the team's update folder to receive modules and updates.
+- **FlightDeck Companion** (0.18.3 and newer) updates itself from the pre-release `companion-updates` in this repository: signed, checked before it installs, as a small update package; no account or token needed. Modules are chosen in *Apps → Library*. **Installed 0.18.2 from this page? Download and install the current version once** – 0.18.2 cannot reach the public update channel; after that, updates arrive by themselves.
 
 ## Tags
 
 - `ai-innovation-lab-v<version>` – installers of a Lab version
 - `flightdeck-companion-v<version>` – installers of a Companion version
+- `companion-updates` – the Companion's signed update catalogue, update packages and modules
 - `ai-innovation-lab-updates` – the Lab's update channel (`app-latest.json` + zips), replaced with each release
