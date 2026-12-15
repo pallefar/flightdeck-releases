@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FlightDeck downloads</title>
+<meta name="description" content="Download the AI Innovation Lab and the FlightDeck Companion for Windows and macOS.">
+<meta name="referrer" content="no-referrer">
+<style>
+:root{--bg:#f7f7f5;--fg:#1c1c1e;--muted:#62666d;--card:#fff;--line:#e4e4e0;--accent:#f28d00;--accent-fg:#1a1200;--chip:#fff4e5}
+@media (prefers-color-scheme:dark){:root{--bg:#121212;--fg:#f2f2f2;--muted:#a3a3a3;--card:#1d1d1d;--line:#2f2f2f;--accent:#ff9f1a;--accent-fg:#1a1200;--chip:#2a2117}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+header{border-bottom:1px solid var(--line);background:var(--card)}
+.wrap{max-width:860px;margin:0 auto;padding:0 16px}
+header .wrap{display:flex;align-items:center;gap:12px;height:60px}
+.logo{width:28px;height:28px;border-radius:8px;background:var(--accent)}
+header b{font-size:17px}
+main{padding:36px 0 56px}
+h1{font-size:30px;line-height:1.2;margin:0 0 8px;letter-spacing:-.01em}
+.lead{color:var(--muted);margin:0 0 28px;max-width:60ch}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:24px;margin-bottom:20px}
+.card h2{margin:0;font-size:22px}
+.meta{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 16px}
+.chip{background:var(--chip);border-radius:999px;padding:2px 10px;font-size:13px;color:var(--fg)}
+.btns{display:flex;flex-wrap:wrap;gap:10px}
+.btn{display:inline-flex;align-items:center;gap:8px;background:var(--accent);color:var(--accent-fg);font-weight:650;text-decoration:none;padding:11px 18px;border-radius:12px;transition:transform .12s ease,filter .12s ease}
+.btn:hover{filter:brightness(1.06);transform:translateY(-1px)}
+.btn.ghost{background:transparent;color:var(--fg);border:1px solid var(--line);font-weight:550}
+.btn small{font-weight:450;opacity:.75}
+.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
+.notes{color:var(--muted);white-space:pre-line;margin:16px 0 0;font-size:15px;max-height:12em;overflow:auto}
+details{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
+summary{cursor:pointer;font-weight:600}
+ol{padding-left:20px;margin:10px 0 0}li{margin:4px 0}
+code{font:13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--chip);padding:1px 5px;border-radius:5px}
+.err{color:var(--muted);font-size:14px;margin-top:12px}
+footer{color:var(--muted);font-size:13px;border-top:1px solid var(--line);padding:20px 0}
+footer a{color:inherit}
+@media (max-width:520px){h1{font-size:25px}.btn{width:100%;justify-content:center}}
+</style>
+</head>
+<body>
+<header><div class="wrap"><span class="logo" aria-hidden="true"></span><b>FlightDeck downloads</b></div></header>
+<main class="wrap">
+  <h1>Get the apps</h1>
+  <p class="lead">For TE colleagues. Pick your computer, download the zip, unpack it and start the app. Both apps update themselves afterwards.</p>
+  <div id="apps"></div>
+  <section class="card">
+    <h2>How to install</h2>
+    <ol>
+      <li><b>Windows:</b> right-click the downloaded zip → <i>Extract All</i>, open the folder and start the app's <code>.exe</code>. If SmartScreen says "Windows protected your PC": <i>More info → Run anyway</i>.</li>
+      <li><b>macOS (Apple silicon):</b> double-click the zip, move the app to <i>Applications</i>, then the first time <b>right-click → Open</b> and confirm with <i>Open</i>.</li>
+      <li><b>FlightDeck Companion:</b> this download carries no access token and no modules. Add your read-only token in <i>Settings → Updates</i> (ask your FlightDeck administrator) or choose the team's update folder.</li>
+    </ol>
+  </section>
+</main>
+<footer><div class="wrap">Releases only – the source code is private. <a href="https://github.com/pallefar/flightdeck-releases/releases">All versions</a>.</div></footer>
+<script>
+// The newest release of each app is read from GitHub's public API in the visitor's browser (no tracking, no cookies). The repository
+// holds two apps, so GitHub's single "latest release" cannot serve both: each app's releases carry their own tag prefix instead.
+const REPO = 'pallefar/flightdeck-releases';
+const APPS = [
+  { name: 'AI Innovation Lab', prefix: 'ai-innovation-lab-v', about: 'Learn, try and share AI tools: courses, events, coaches and the Lab workspace.' },
+  { name: 'FlightDeck Companion', prefix: 'flightdeck-companion-v', about: 'The FlightDeck desktop hub: HR document modules and the FlightDeck apps.' },
+];
+const el = (tag, attrs = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); for (const k of kids) e.append(k); return e; };
+const mb = (n) => `${Math.round(n / 1048576)} MB`;
+function card(app, rel, error) {
+  const c = el('section', { class: 'card' }, el('h2', {}, app.name));
+  const meta = el('div', { class: 'meta' });
+  c.append(meta);
+  if (!rel) {
+    meta.append(el('span', { class: 'chip' }, error ? 'Could not load the newest version' : 'No release yet'));
+    c.append(el('p', { class: 'lead', style: 'margin:0 0 12px' }, app.about));
+    c.append(el('a', { class: 'btn ghost', href: `https://github.com/${REPO}/releases?q=${encodeURIComponent(app.prefix)}&expanded=true` }, 'Open the releases on GitHub'));
+    return c;
+  }
+  meta.append(el('span', { class: 'chip' }, `Version ${rel.tag_name.slice(app.prefix.length)}`), el('span', { class: 'chip' }, new Date(rel.published_at).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })));
+  c.append(el('p', { class: 'lead', style: 'margin:0 0 16px' }, app.about));
+  const btns = el('div', { class: 'btns' });
+  const pick = (re) => (rel.assets || []).find((a) => re.test(a.name));
+  for (const [label, re] of [['Download for Windows', /win-x64\.zip$/], ['Download for macOS', /mac(-arm64)?\.zip$|arm64-mac\.zip$/]]) {
+    const a = pick(re);
+    btns.append(a ? el('a', { class: 'btn', href: a.browser_download_url }, label, el('small', {}, mb(a.size))) : el('a', { class: 'btn', 'aria-disabled': 'true' }, label));
+  }
+  btns.append(el('a', { class: 'btn ghost', href: rel.html_url }, 'Release page'));
+  c.append(btns);
+  const notes = String(rel.body || '').split(/\n\*\*Install\*\*/)[0].replace(/\*\*|`/g, '').trim();
+  if (notes) { const d = el('details', {}, el('summary', {}, "What's new"), el('p', { class: 'notes' }, notes)); c.append(d); }
+  return c;
+}
+(async () => {
+  const root = document.getElementById('apps');
+  let list = null, error = false;
+  try {
+    const r = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=100`, { headers: { Accept: 'application/vnd.github+json' }, referrerPolicy: 'no-referrer' });
+    if (!r.ok) throw new Error(String(r.status));
+    list = await r.json();
+  } catch { error = true; }
+  for (const app of APPS) {
+    const rel = (list || []).filter((x) => !x.draft && !x.prerelease && x.tag_name.startsWith(app.prefix))
+      .sort((a, b) => new Date(b.published_at) - new Date(a.published_at))[0];
+    root.append(card(app, rel, error));
+  }
+})();
+</script>
+</body>
+</html>
