@@ -50,7 +50,7 @@ footer a{color:inherit}
     <h2>How to install</h2>
     <ol>
       <li><b>Windows:</b> right-click the downloaded zip → <i>Extract All</i>, open the folder and start the app's <code>.exe</code>. If SmartScreen says "Windows protected your PC": <i>More info → Run anyway</i>.</li>
-      <li><b>macOS (Apple silicon):</b> open the downloaded <code>.dmg</code> and drag the app onto <i>Applications</i> (a <code>.zip</code>: double-click it and move the app to <i>Applications</i>). The AI Innovation Lab is signed and notarized by Apple. If macOS still says an app can't be opened: open it once, then <i>System Settings → Privacy &amp; Security → Open Anyway</i>.</li>
+      <li><b>macOS (Apple silicon):</b> open the downloaded <code>.dmg</code> and drag the app onto <i>Applications</i> (a <code>.zip</code>: double-click it and move the app to <i>Applications</i>). Both apps are signed and notarized by Apple (the FlightDeck Companion from 0.18.4), so they open straight away. If macOS still says an app can't be opened: open it once, then <i>System Settings → Privacy &amp; Security → Open Anyway</i>.</li>
       <li><b>FlightDeck Companion:</b> pick your modules in <i>Apps → Library</i>; updates arrive by themselves as small packages, no token needed. <b>Have 0.18.2 from this page?</b> Download and install the current version once – 0.18.2 cannot update itself.</li>
     </ol>
   </section>
@@ -85,6 +85,9 @@ function card(app, rel, error) {
     const a = res.map(pick).find(Boolean);
     btns.append(a ? el('a', { class: 'btn', href: a.browser_download_url }, label, el('small', {}, mb(a.size))) : el('a', { class: 'btn', 'aria-disabled': 'true' }, label));
   }
+  // the zip stays on offer beside a DMG (the same app, for people who prefer to unpack it themselves)
+  const macZip = pick(/mac(-arm64)?\.zip$|arm64-mac\.zip$/);
+  if (macZip && pick(/mac(-arm64)?\.dmg$|arm64-mac\.dmg$/)) btns.append(el('a', { class: 'btn ghost', href: macZip.browser_download_url }, 'macOS .zip', el('small', {}, mb(macZip.size))));
   btns.append(el('a', { class: 'btn ghost', href: rel.html_url }, 'Release page'));
   c.append(btns);
   const notes = String(rel.body || '').split(/\n\*\*Install\*\*/)[0].replace(/\*\*|`/g, '').trim();
