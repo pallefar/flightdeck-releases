@@ -84,7 +84,8 @@ jobs:
           for ($i = 0; $i -lt 300; $i++) { Start-Sleep 3; if ((Test-Path $ul) -and (Select-String -Path $ul -Pattern "started ok|reverting|nothing changed" -Quiet)) { break } }
           Get-Content "$env:GTA_DESKTOP_USER_DATA\desktop.log" | Select-String "updates|starting|ready"
           Get-Content $ul -ErrorAction SilentlyContinue
-          if (-not ((Test-Path $ul) -and (Select-String -Path $ul -Pattern "started ok" -Quiet))) { exit 1 }
+          if (-not ((Test-Path $ul) -and (Select-String -Path $ul -Pattern "started ok" -Quiet))) { tasklist /FI "IMAGENAME eq GTA Intelligence.exe"; tasklist /FI "IMAGENAME eq cmd.exe"; Get-ChildItem C:\GTA; exit 1 }
+          if (-not (Test-Path "C:\GTA\app.previous")) { Write-Host "no previous version kept"; exit 1 }
           Select-String -Path "$env:GTA_DESKTOP_USER_DATA\desktop.log" -Pattern "small update from" 
           Start-Sleep 5
           taskkill /IM "GTA Intelligence.exe" | Out-Null
