@@ -25,7 +25,9 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force C:\GTA, C:\dl | Out-Null
-          gh release download "${{ inputs.tag }}" -R "${{ github.repository }}" -D C:\dl -p "${{ inputs.zip }}" -p "gta-lite-selftest.mjs" -p "gta-lite-overlay.zip"
+          gh release download "${{ inputs.tag }}" -R "${{ github.repository }}" -D C:\dl -p "${{ inputs.zip }}"
+          gh release download gta-lite-ci -R "${{ github.repository }}" -D C:\dl -p "gta-lite-selftest.mjs"
+          gh release download gta-lite-ci -R "${{ github.repository }}" -D C:\dl -p "gta-lite-overlay.zip" 2>$null
           tar -xf "C:\dl\${{ inputs.zip }}" -C C:\GTA
           $pkg = Get-ChildItem C:\GTA -Directory | Select-Object -First 1
           if (Test-Path C:\dl\gta-lite-overlay.zip) { Write-Host "applying overlay"; tar -xf C:\dl\gta-lite-overlay.zip -C $pkg.FullName }
