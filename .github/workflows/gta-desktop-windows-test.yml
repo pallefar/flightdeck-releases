@@ -1,0 +1,107 @@
+name: GTA desktop Windows test
+# The GTA Intelligence desktop app on a Windows runner, as a person uses it: unzip, start "GTA Intelligence.exe" (its own server
+# inside), walk the operator and recruiter flow in Edge, close the window (the server must stop with it), start again and
+# export for the server, then let it UPDATE itself from a test release (small update, helper swap, new version starts).
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag holding the app zip'
+        required: true
+        default: 'gta-desktop-ci'
+      zip:
+        description: 'Zip asset name (the version to install)'
+        required: true
+      update_tag:
+        description: 'Release tag whose app-latest.json offers a newer version (empty: no update test)'
+        required: false
+        default: 'gta-desktop-ci'
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      APPDIR: C:\GTA\app
+      GTA_DESKTOP_USER_DATA: C:\GTA\profile
+    steps:
+      - name: Download and unzip to C:\GTA\app
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force C:\GTA\app, C:\dl | Out-Null
+          gh release download "${{ inputs.tag }}" -R "${{ github.repository }}" -D C:\dl -p "${{ inputs.zip }}"
+          gh release download gta-lite-ci -R "${{ github.repository }}" -D C:\dl -p "gta-lite-selftest.mjs"
+          tar -xf "C:\dl\${{ inputs.zip }}" -C C:\GTA\app
+          Get-ChildItem C:\GTA\app | Select-Object Name
+      - name: First start and walk (Edge)
+        shell: pwsh
+        run: |
+          Start-Process -FilePath "$env:APPDIR\GTA Intelligence.exe"
+          $data = "$env:LOCALAPPDATA\GTA Intelligence\server"
+          for ($i = 0; $i -lt 150; $i++) { Start-Sleep 3; if (Test-Path "$data\server.json") { break } }
+          Get-Content "$env:GTA_DESKTOP_USER_DATA\desktop.log" -ErrorAction SilentlyContinue
+          if (-not (Test-Path "$data\server.json")) { exit 1 }
+          $url = (Get-Content "$data\server.json" | ConvertFrom-Json).url
+          $env:GTA_APP_DIR = "$env:APPDIR\resources\srv\app"; $env:PW_CHANNEL = "msedge"
+          $env:GTA_DEMO_CSV = "$env:APPDIR\resources\srv\demo-files\redaction\inputs\worker-extract.csv"
+          & "$env:APPDIR\resources\srv\runtime\node\node.exe" C:\dl\gta-lite-selftest.mjs $url C:\GTA\shots
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Close the window - the server stops with it
+        shell: pwsh
+        run: |
+          taskkill /IM "GTA Intelligence.exe" | Out-Null
+          for ($i = 0; $i -lt 40; $i++) { Start-Sleep 2; if (-not (Get-Process "GTA Intelligence" -ErrorAction SilentlyContinue)) { break } }
+          Start-Sleep 3
+          $left = Get-Process postgres, node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$env:APPDIR*" }
+          Get-Content "$env:GTA_DESKTOP_USER_DATA\desktop.log" -Tail 5
+          if (Get-Process "GTA Intelligence" -ErrorAction SilentlyContinue) { Write-Host "the app did not close"; exit 1 }
+          if ($left) { Write-Host "left running:"; $left | Format-Table Id, Path; exit 1 }
+      - name: Start again and export for the server
+        shell: pwsh
+        run: |
+          $env:GTA_DESKTOP_TEST_EXPORT = "C:\GTA\export.gta-export"
+          $env:GTA_DESKTOP_TEST_PASSPHRASE = "ci export passphrase 1"
+          Start-Process -FilePath "$env:APPDIR\GTA Intelligence.exe"
+          $log = "$env:GTA_DESKTOP_USER_DATA\desktop.log"
+          for ($i = 0; $i -lt 200; $i++) { Start-Sleep 3; if (Select-String -Path $log -Pattern "test export (done|FAILED)" -Quiet) { break } }
+          Select-String -Path $log -Pattern "export"
+          if (-not (Select-String -Path $log -Pattern "test export done" -Quiet)) { exit 1 }
+          # the app runs again after the export
+          for ($i = 0; $i -lt 100; $i++) { Start-Sleep 3; if ((Select-String -Path $log -Pattern "\[server\] ready at").Count -ge 3) { break } }
+          if ((Select-String -Path $log -Pattern "\[server\] ready at").Count -lt 3) { Write-Host "the app did not come back after the export"; exit 1 }
+          taskkill /IM "GTA Intelligence.exe" | Out-Null
+          for ($i = 0; $i -lt 40; $i++) { Start-Sleep 2; if (-not (Get-Process "GTA Intelligence" -ErrorAction SilentlyContinue)) { break } }
+      - name: Update itself from the test release
+        if: inputs.update_tag != ''
+        shell: pwsh
+        run: |
+          $env:GTA_DESKTOP_UPDATE_TAG = "${{ inputs.update_tag }}"
+          $env:GTA_DESKTOP_AUTO_INSTALL = "1"
+          Start-Process -FilePath "$env:APPDIR\GTA Intelligence.exe"
+          $ul = "$env:GTA_DESKTOP_USER_DATA\updater\last.log"
+          for ($i = 0; $i -lt 300; $i++) { Start-Sleep 3; if ((Test-Path $ul) -and (Select-String -Path $ul -Pattern "started ok|reverting|nothing changed" -Quiet)) { break } }
+          Get-Content "$env:GTA_DESKTOP_USER_DATA\desktop.log" | Select-String "updates|starting|ready"
+          Get-Content $ul -ErrorAction SilentlyContinue
+          if (-not ((Test-Path $ul) -and (Select-String -Path $ul -Pattern "started ok" -Quiet))) { exit 1 }
+          Select-String -Path "$env:GTA_DESKTOP_USER_DATA\desktop.log" -Pattern "small update from" 
+          Start-Sleep 5
+          taskkill /IM "GTA Intelligence.exe" | Out-Null
+          for ($i = 0; $i -lt 40; $i++) { Start-Sleep 2; if (-not (Get-Process "GTA Intelligence" -ErrorAction SilentlyContinue)) { break } }
+      - name: Logs
+        if: always()
+        shell: pwsh
+        run: |
+          Write-Host "===== desktop.log"; Get-Content "$env:GTA_DESKTOP_USER_DATA\desktop.log" -Tail 80 -ErrorAction SilentlyContinue
+          foreach ($f in "app", "worker", "postgres") { Write-Host "===== $f.log"; Get-Content "$env:LOCALAPPDATA\GTA Intelligence\server\logs\$f.log" -Tail 60 -ErrorAction SilentlyContinue }
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: gta-desktop-test
+          path: |
+            C:\GTA\shots
+            C:\GTA\export.gta-export
+            C:\GTA\profile\desktop.log
+            C:\GTA\profile\updater\last.log
+          if-no-files-found: ignore
