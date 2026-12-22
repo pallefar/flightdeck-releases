@@ -21,10 +21,14 @@ on:
       update_tag:
         description: 'Release tag whose app-latest.json offers a newer version (empty: no update test)'
         required: false
+      only:
+        description: 'Only this job: helper or desktop (empty: both)'
+        required: false
 permissions:
   contents: read
 jobs:
   helper:
+    if: inputs.only != 'desktop'
     runs-on: windows-latest
     timeout-minutes: 30
     env:
@@ -42,6 +46,7 @@ jobs:
           & "C:\GTA\app\resources\srv\runtime\node\node.exe" C:\dl\gta-desktop-helper-test.cjs C:\GTA\app C:\gta-helper-test
           exit $LASTEXITCODE
   desktop:
+    if: inputs.only != 'helper'
     runs-on: windows-latest
     timeout-minutes: 60
     strategy:
