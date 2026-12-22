@@ -3,7 +3,8 @@ name: GTA desktop Windows test
 # inside), walk the operator and recruiter flow in Edge, close the window (the server must stop with it), start again and
 # export for the server, walk through its own window (guides, coach, file schemas, places, a feedback package with pictures and logs),
 # then let it UPDATE itself from a test release (small update, helper swap, new version starts) and go
-# back by a double-click on revert.cmd. Twice: in plain folders, and in the folders of a person with an accented name.
+# back by a double-click on revert.cmd. For three people: in plain folders, with an accented name, and with letters the old code page
+# of this Windows lacks (the database's programs take neither as they are: gta-desktop/plain-path.cjs).
 # The app is always started as the Explorer does it: its own folder is its working folder.
 # The job "helper" tries what a real update rarely meets, with stand-ins for the app (gta-desktop-helper-test.cjs): a folder that
 # stays in use, a new version that never gets ready while its database runs on, "Go back", own files in the app's folder.
@@ -53,11 +54,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { person: plain, home: 'C:\GTA' }
-          - { person: accented, home: 'C:\GTA\Søren Müller', data: 'C:\GTA\Søren Müller\AppData\Local\GTA Intelligence\server' }
+          - { person: plain, home: 'C:\GTA', app: 'C:\GTA\app' }
+          - { person: accented, home: 'C:\GTA\Søren Müller', app: 'C:\GTA\Søren Müller\app', data: 'C:\GTA\Søren Müller\AppData\Local\GTA Intelligence\server' }
+          # letters that the old code page of this Windows lacks, and the app on another drive, where folders have no short names
+          - { person: other letters, home: 'C:\GTA\Łukasz 工具', app: 'D:\软件 Łukasz\app', data: 'C:\GTA\Łukasz 工具\AppData\Local\GTA Intelligence\server' }
     env:
       GH_TOKEN: ${{ github.token }}
-      APPDIR: ${{ matrix.home }}\app
+      APPDIR: ${{ matrix.app }}
       GTA_DESKTOP_USER_DATA: ${{ matrix.home }}\profile
       GTA_DESKTOP_DATA_DIR: ${{ matrix.data }}
     steps:
@@ -87,17 +90,21 @@ jobs:
           $env:GTA_DEMO_CSV = "$env:APPDIR\resources\srv\demo-files\redaction\inputs\worker-extract.csv"
           & "$env:APPDIR\resources\srv\runtime\node\node.exe" C:\dl\walk.mjs $url C:\GTA\shots
           if ($LASTEXITCODE -ne 0) { exit 1 }
+      # each step is tried although one before it failed: one run shows all there is to see
       - name: Close the window - the server stops with it
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           taskkill /IM "GTA Intelligence.exe" | Out-Null
           for ($i = 0; $i -lt 40; $i++) { Start-Sleep 2; if (-not (Get-Process "GTA Intelligence" -ErrorAction SilentlyContinue)) { break } }
           Start-Sleep 3
-          $left = Get-Process postgres, node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$env:APPDIR*" }
+          # by the folder in the app: a program may run under another name of the app's own folder (gta-desktop/plain-path.cjs)
+          $left = Get-Process postgres, node, python -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*\pgsql\bin\*" -or $_.Path -like "*\srv\runtime\*" }
           Get-Content "$env:GTA_DESKTOP_USER_DATA\desktop.log" -Tail 5
           if (Get-Process "GTA Intelligence" -ErrorAction SilentlyContinue) { Write-Host "the app did not close"; exit 1 }
           if ($left) { Write-Host "left running:"; $left | Format-Table Id, Path; exit 1 }
       - name: Start again and export for the server
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $env:GTA_DESKTOP_TEST_EXPORT = "C:\GTA\export.gta-export"
@@ -113,12 +120,13 @@ jobs:
           taskkill /IM "GTA Intelligence.exe" | Out-Null
           for ($i = 0; $i -lt 40; $i++) { Start-Sleep 2; if (-not (Get-Process "GTA Intelligence" -ErrorAction SilentlyContinue)) { break } }
       - name: The app's own window - guides, coach, file schemas, places, a feedback package
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           & "$env:APPDIR\resources\srv\runtime\node\node.exe" C:\dl\window-walk.mjs "$env:APPDIR\GTA Intelligence.exe" "${{ matrix.home }}\window"
           if ($LASTEXITCODE -ne 0) { Get-Content "${{ matrix.home }}\window\profile\desktop.log" -Tail 40 -ErrorAction SilentlyContinue; exit 1 }
       - name: Update itself from the test release
-        if: inputs.update_tag != ''
+        if: ${{ !cancelled() && inputs.update_tag != '' }}
         shell: pwsh
         run: |
           $env:GTA_DESKTOP_UPDATE_TAG = "${{ inputs.update_tag }}"
@@ -137,7 +145,7 @@ jobs:
           if (Test-Path "$env:APPDIR.new") { Write-Host "the new version's waiting folder is still there"; exit 1 }
           Select-String -Path "$env:GTA_DESKTOP_USER_DATA\desktop.log" -Pattern "small update from" 
       - name: Go back with a double-click on revert.cmd (the new version is open)
-        if: inputs.update_tag != ''
+        if: ${{ !cancelled() && inputs.update_tag != '' }}
         shell: pwsh
         run: |
           $env:GTA_DESKTOP_AUTO_INSTALL = "0"   # do not take the update again
