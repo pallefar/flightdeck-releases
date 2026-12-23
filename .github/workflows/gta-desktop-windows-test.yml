@@ -80,7 +80,10 @@ jobs:
           New-Item -ItemType Directory -Force $env:APPDIR, C:\dl | Out-Null
           gh release download "${{ inputs.tag }}" -R "${{ github.repository }}" -D C:\dl -p "${{ inputs.zip }}" -p "walk.mjs" -p "window-walk.mjs" -p "flows-walk.mjs" -p "flows-files.zip"
           New-Item -ItemType Directory -Force "${{ matrix.home }}\flows" | Out-Null
-          tar -xf C:\dl\flows-files.zip -C "${{ matrix.home }}\flows"
+          # tar works in the folder and gets no path: it reads its arguments in the old code page, which lacks letters such as Ł
+          Set-Location "${{ matrix.home }}\flows"
+          tar -xf C:\dl\flows-files.zip
+          if (-not (Test-Path reports)) { Write-Host "the files for the walk are not there"; exit 1 }
           Set-Location $env:APPDIR
           tar -xf "C:\dl\${{ inputs.zip }}"
           Get-ChildItem | Select-Object Name
@@ -152,7 +155,7 @@ jobs:
         shell: pwsh
         run: |
           # an app that a failed step left open would answer instead of a new one
-          taskkill /F /T /IM "GTA Intelligence.exe" 2>$null | Out-Null; Start-Sleep 3
+          taskkill /F /T /IM "GTA Intelligence.exe" 2>$null | Out-Null; $global:LASTEXITCODE = 0; Start-Sleep 3
           $env:GTA_DESKTOP_UPDATE_TAG = "${{ inputs.update_tag }}"
           $env:GTA_DESKTOP_AUTO_INSTALL = "1"
           Start-Process -FilePath "$env:APPDIR\GTA Intelligence.exe" -WorkingDirectory $env:APPDIR
