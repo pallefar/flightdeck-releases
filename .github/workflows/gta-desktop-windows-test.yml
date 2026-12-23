@@ -1,14 +1,17 @@
 name: GTA desktop Windows test
 # The GTA Intelligence desktop app on a Windows runner, as a person uses it: unzip, start "GTA Intelligence.exe" (its own server
-# inside), walk the operator and recruiter flow in Edge, close the window (the server must stop with it), start again and
+# inside), walk the operator and recruiter flow in Edge, then the jobs with files (a redaction, landings, new places, a folder of reports,
+# a recruiter's upload, candidates, a PDF), close the window (the server must stop with it), start again and
 # export for the server, walk through its own window (guides, coach, file schemas, places, a feedback package with pictures and logs),
 # then let it UPDATE itself from a test release (small update, helper swap, new version starts) and go
 # back by a double-click on revert.cmd. For three people: in plain folders, with an accented name, and with letters the old code page
 # of this Windows lacks (the database's programs take neither as they are: gta-desktop/plain-path.cjs).
-# The app is always started as the Explorer does it: its own folder is its working folder.
+# The app is always started as the Explorer does it: its own folder is its working folder. And Windows is set as on most computers:
+# a path ends after 259 characters (GitHub's runners allow longer ones).
 # The job "helper" tries what a real update rarely meets, with stand-ins for the app (gta-desktop-helper-test.cjs): a folder that
 # stays in use, a new version that never gets ready while its database runs on, "Go back", own files in the app's folder.
-# The release `tag` holds the app zip and the scripts of the same version: gta-desktop-helper-test.cjs, window-walk.mjs, walk.mjs.
+# The release `tag` holds the app zip and the scripts of the same version: gta-desktop-helper-test.cjs, window-walk.mjs, walk.mjs,
+# flows-walk.mjs with its files (flows-files.zip).
 # tools/gta-desktop/windows-test.sh in the source makes that release, runs this and deletes it again.
 on:
   workflow_dispatch:
@@ -35,6 +38,9 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      - name: Paths end after 259 characters, as on most computers
+        shell: pwsh
+        run: reg add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t REG_DWORD /d 0 /f
       - name: Download and unzip to C:\GTA\app
         shell: pwsh
         run: |
@@ -54,7 +60,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { person: plain, home: 'C:\GTA', app: 'C:\GTA\app' }
+          # the second time this person starts the app through a link from another drive, as where Downloads was moved to one
+          - { person: plain, home: 'C:\GTA', app: 'C:\GTA\app', link: 'D:\moved' }
           - { person: accented, home: 'C:\GTA\Søren Müller', app: 'C:\GTA\Søren Müller\app', data: 'C:\GTA\Søren Müller\AppData\Local\GTA Intelligence\server' }
           # letters that the old code page of this Windows lacks, and the app on another drive, where folders have no short names
           - { person: other letters, home: 'C:\GTA\Łukasz 工具', app: 'D:\软件 Łukasz\app', data: 'C:\GTA\Łukasz 工具\AppData\Local\GTA Intelligence\server' }
@@ -64,11 +71,16 @@ jobs:
       GTA_DESKTOP_USER_DATA: ${{ matrix.home }}\profile
       GTA_DESKTOP_DATA_DIR: ${{ matrix.data }}
     steps:
+      - name: Paths end after 259 characters, as on most computers
+        shell: pwsh
+        run: reg add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t REG_DWORD /d 0 /f
       - name: Download and unzip
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force $env:APPDIR, C:\dl | Out-Null
-          gh release download "${{ inputs.tag }}" -R "${{ github.repository }}" -D C:\dl -p "${{ inputs.zip }}" -p "walk.mjs" -p "window-walk.mjs"
+          gh release download "${{ inputs.tag }}" -R "${{ github.repository }}" -D C:\dl -p "${{ inputs.zip }}" -p "walk.mjs" -p "window-walk.mjs" -p "flows-walk.mjs" -p "flows-files.zip"
+          New-Item -ItemType Directory -Force "${{ matrix.home }}\flows" | Out-Null
+          tar -xf C:\dl\flows-files.zip -C "${{ matrix.home }}\flows"
           Set-Location $env:APPDIR
           tar -xf "C:\dl\${{ inputs.zip }}"
           Get-ChildItem | Select-Object Name
@@ -91,6 +103,14 @@ jobs:
           & "$env:APPDIR\resources\srv\runtime\node\node.exe" C:\dl\walk.mjs $url C:\GTA\shots
           if ($LASTEXITCODE -ne 0) { exit 1 }
       # each step is tried although one before it failed: one run shows all there is to see
+      - name: The jobs with files - a redaction, landings, places, reports, an upload, candidates, a PDF (Edge)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $url = (Get-Content "$env:DATA\server.json" | ConvertFrom-Json).url
+          $env:GTA_APP_DIR = "$env:APPDIR\resources\srv\app"; $env:PW_CHANNEL = "msedge"
+          & "$env:APPDIR\resources\srv\runtime\node\node.exe" C:\dl\flows-walk.mjs $url "${{ matrix.home }}\flows"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Close the window - the server stops with it
         if: ${{ !cancelled() }}
         shell: pwsh
@@ -109,7 +129,9 @@ jobs:
         run: |
           $env:GTA_DESKTOP_TEST_EXPORT = "C:\GTA\export.gta-export"
           $env:GTA_DESKTOP_TEST_PASSPHRASE = "ci export passphrase 1"
-          Start-Process -FilePath "$env:APPDIR\GTA Intelligence.exe" -WorkingDirectory $env:APPDIR
+          $from = $env:APPDIR
+          if ("${{ matrix.link }}") { $from = "${{ matrix.link }}"; New-Item -ItemType Junction -Path $from -Target $env:APPDIR | Out-Null }
+          Start-Process -FilePath "$from\GTA Intelligence.exe" -WorkingDirectory $from
           $log = "$env:GTA_DESKTOP_USER_DATA\desktop.log"
           for ($i = 0; $i -lt 200; $i++) { Start-Sleep 3; if (Select-String -Path $log -Pattern "test export (done|FAILED)" -Quiet) { break } }
           Select-String -Path $log -Pattern "export"
@@ -129,6 +151,8 @@ jobs:
         if: ${{ !cancelled() && inputs.update_tag != '' }}
         shell: pwsh
         run: |
+          # an app that a failed step left open would answer instead of a new one
+          taskkill /F /T /IM "GTA Intelligence.exe" 2>$null | Out-Null; Start-Sleep 3
           $env:GTA_DESKTOP_UPDATE_TAG = "${{ inputs.update_tag }}"
           $env:GTA_DESKTOP_AUTO_INSTALL = "1"
           Start-Process -FilePath "$env:APPDIR\GTA Intelligence.exe" -WorkingDirectory $env:APPDIR
@@ -172,6 +196,7 @@ jobs:
           name: gta-desktop-test-${{ matrix.person }}
           path: |
             C:\GTA\shots
+            ${{ matrix.home }}\flows\*.png
             C:\GTA\export.gta-export
             ${{ matrix.home }}\window\shots
             ${{ matrix.home }}\window\downloads
