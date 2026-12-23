@@ -1,0 +1,83 @@
+name: GTA desktop update channel test
+# After a release: does an app that is installed find the new version in the public channel, replace itself and start again?
+# On clean computers, a Windows and a Mac, and only with what everybody gets: the zip of the download page gta-desktop-v<from>,
+# the channel gta-desktop-updates, and on the Mac the disk image of gta-desktop-v<to>. No login, nothing uploaded, about 6 minutes.
+#   tools/gta-desktop/channel-test.sh <from> <to>    in the source puts it here, starts it and waits for it
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: 'The version that is installed'
+        required: true
+      to:
+        description: 'The version the channel offers'
+        required: true
+permissions: {}
+env:
+  FROM: ${{ inputs.from }}
+  TO: ${{ inputs.to }}
+  PAGE: https://github.com/${{ github.repository }}/releases/download
+  GTA_DESKTOP_AUTO_INSTALL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: The version that is installed, from its download page
+        shell: pwsh
+        run: |
+          reg add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t REG_DWORD /d 0 /f | Out-Null
+          New-Item -ItemType Directory -Force C:\GTA\app | Out-Null
+          curl.exe -fsSL --retry 3 -o C:\GTA\app.zip "$env:PAGE/gta-desktop-v$env:FROM/GTA-Intelligence-$env:FROM-win-x64.zip"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Set-Location C:\GTA\app; tar -xf C:\GTA\app.zip
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: It updates itself from the public channel
+        shell: pwsh
+        run: |
+          $env:GTA_DESKTOP_USER_DATA = "C:\GTA\profile"
+          $log = "C:\GTA\profile\desktop.log"; $done = "C:\GTA\profile\updater\last.log"
+          Start-Process -FilePath "C:\GTA\app\GTA Intelligence.exe" -WorkingDirectory C:\GTA\app
+          for ($i = 0; $i -lt 300; $i++) { Start-Sleep 3; if ((Test-Path $done) -and (Select-String -Path $done -Pattern "started ok|reverting|nothing changed" -Quiet)) { break } }
+          Get-Content $log -ErrorAction SilentlyContinue; Get-Content $done -ErrorAction SilentlyContinue
+          if (-not ((Test-Path $done) -and (Select-String -Path $done -Pattern "started ok" -Quiet))) { Write-Host "the update did not end with a started app"; exit 1 }
+          $now = (Select-String -Path $log -Pattern "GTA Intelligence (\S+) \(win32" | Select-Object -Last 1).Matches.Groups[1].Value
+          $file = (Get-Item "C:\GTA\app\GTA Intelligence.exe").VersionInfo.ProductVersion
+          Write-Host "installed: $env:FROM, runs now: $now, the program says: $file"
+          if ($now -ne $env:TO) { exit 1 }
+          $url = (Get-ChildItem C:\GTA\profile, "$env:LOCALAPPDATA\GTA Intelligence" -Recurse -Filter server.json -ErrorAction SilentlyContinue | Select-Object -First 1 | Get-Content | ConvertFrom-Json).url
+          curl.exe -fsS "$url/api/health/ready"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: The version that is installed, from its download page
+        run: |
+          mkdir -p "$RUNNER_TEMP/gta"; cd "$RUNNER_TEMP/gta"; uname -m
+          curl -fsSL --retry 3 -o app.zip "$PAGE/gta-desktop-v$FROM/GTA-Intelligence-$FROM-mac-arm64.zip"
+          ditto -x -k app.zip .; codesign --verify --deep --strict "GTA Intelligence.app"
+      - name: It updates itself from the public channel
+        run: |
+          cd "$RUNNER_TEMP/gta"; export GTA_DESKTOP_USER_DATA="$PWD/profile" GTA_DESKTOP_HIDDEN=1
+          nohup "$PWD/GTA Intelligence.app/Contents/MacOS/GTA Intelligence" > out.log 2>&1 &
+          log=profile/desktop.log
+          for _ in $(seq 1 300); do
+            sleep 3
+            if grep -qF "GTA Intelligence $TO (darwin" "$log" 2>/dev/null && tail -n 3 "$log" | grep -qF "[server] ready at"; then break; fi
+          done
+          cat "$log"; cat profile/updater/last.log || true
+          now="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "GTA Intelligence.app/Contents/Info.plist")"
+          echo "installed: $FROM, holds now: $now"; [ "$now" = "$TO" ]
+          curl -fsS "$(sed -nE 's/.*\[server\] ready at (http[^ ]+).*/\1/p' "$log" | tail -n 1)/api/health/ready"
+          codesign --verify --deep --strict "GTA Intelligence.app"
+      - name: The disk image, as Apple's own tools see it
+        run: |
+          cd "$RUNNER_TEMP/gta"
+          curl -fsSL --retry 3 -o app.dmg "$PAGE/gta-desktop-v$TO/GTA-Intelligence-$TO-mac-arm64.dmg"
+          xcrun stapler validate app.dmg
+          spctl -a -t open --context context:primary-signature -vv app.dmg
+          hdiutil attach -nobrowse -readonly -mountpoint "$PWD/image" app.dmg > /dev/null
+          xcrun stapler validate "image/GTA Intelligence.app"
+          spctl -a -t exec -vv "image/GTA Intelligence.app"
+          hdiutil detach "$PWD/image" > /dev/null
