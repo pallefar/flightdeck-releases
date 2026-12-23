@@ -1,75 +1,139 @@
 name: GTA lite Windows test
-# Downloads a GTA Intelligence lite release (zip) onto a Windows runner and starts it exactly as a person would
-# (start-gta.cmd from C:\GTA), walks the operator and recruiter flow in Edge, then stops and restarts it.
+# GTA Intelligence lite on a Windows runner, as a person uses it: unzip, start-gta.cmd, walk the operator and recruiter flow in Edge, then
+# the jobs with files (a redaction, landings, new places, a folder of reports, a recruiter's upload, candidates, a PDF), stop, start again.
+# Then a newer version beside it: it waits until the older one is stopped, takes the data over and leaves the older one as it was; and
+# reset-gta.cmd begins fresh there. For two people: in a plain folder, and in one with letters the old code page of this Windows lacks (on
+# a drive without short names such a folder is refused with a sentence).
+# Windows is set as on most computers: a path ends after 259 characters (GitHub's runners allow longer ones).
+# The release `tag` holds the lite zip and the scripts of the same version: walk.mjs, flows-walk.mjs with its files (flows-files.zip).
+# tools/gta-lite-package/windows-test.sh in the source makes that release, runs this and deletes it again.
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag holding the lite zip, e.g. gta-lite-v1.4.30'
+        description: 'Release tag holding the lite zip'
         required: true
       zip:
         description: 'Zip asset name'
         required: true
-        default: 'gta-lite-1.4.30-windows-x64.zip'
 permissions:
   contents: read
 jobs:
   lite:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { person: plain, home: 'C:\GTA' }
+          - { person: other letters, home: 'C:\GTA\Łukasz Ørsted 工具' }
     env:
       GH_TOKEN: ${{ github.token }}
-      PKG: C:\GTA\${{ github.event.inputs.zip }}
+      GTA_LITE_NO_BROWSER: '1'
+      PW_CHANNEL: msedge
+      HOMEDIR: ${{ matrix.home }}
+      NEWER: ${{ matrix.home }}\gta-lite-99.0.0-windows-x64
     steps:
-      - name: Download and unzip to C:\GTA
+      - name: Paths end after 259 characters, as on most computers
+        shell: pwsh
+        run: reg add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t REG_DWORD /d 0 /f
+      - name: Download and unzip
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force C:\GTA, C:\dl | Out-Null
-          gh release download "${{ inputs.tag }}" -R "${{ github.repository }}" -D C:\dl -p "${{ inputs.zip }}"
-          gh release download gta-lite-ci -R "${{ github.repository }}" -D C:\dl -p "gta-lite-selftest.mjs"
-          gh release download gta-lite-ci -R "${{ github.repository }}" -D C:\dl -p "gta-lite-overlay.zip" 2>$null
-          tar -xf "C:\dl\${{ inputs.zip }}" -C C:\GTA
-          $pkg = Get-ChildItem C:\GTA -Directory | Select-Object -First 1
-          if (Test-Path C:\dl\gta-lite-overlay.zip) { Write-Host "applying overlay"; tar -xf C:\dl\gta-lite-overlay.zip -C $pkg.FullName }
+          New-Item -ItemType Directory -Force "$env:HOMEDIR\flows", C:\dl, C:\logs | Out-Null
+          gh release download "${{ inputs.tag }}" -R "${{ github.repository }}" -D C:\dl -p "${{ inputs.zip }}" -p "walk.mjs" -p "flows-walk.mjs" -p "flows-files.zip"
+          # tar works in the folder and gets no path: it reads its arguments in the old code page, which lacks letters such as Ł
+          Set-Location "$env:HOMEDIR\flows"; tar -xf C:\dl\flows-files.zip
+          Set-Location $env:HOMEDIR; tar -xf "C:\dl\${{ inputs.zip }}"
+          $pkg = Get-ChildItem $env:HOMEDIR -Directory -Filter "gta-lite-*" | Select-Object -First 1
           "PKGDIR=$($pkg.FullName)" | Out-File -Append $env:GITHUB_ENV
+          # start-gta.cmd in a window of its own, until it says that it runs
+          @'
+          param([string]$Folder, [string]$Log, [int]$Seconds = 360)
+          Start-Process -FilePath "$Folder\start-gta.cmd" -WorkingDirectory $Folder -RedirectStandardOutput $Log -RedirectStandardError "$Log.err" -WindowStyle Hidden
+          $said = $false
+          for ($i = 0; $i -lt $Seconds; $i += 3) { Start-Sleep 3; if (Select-String -Path $Log, "$Log.err" -Pattern "is running at|Stopped:|unexpectedly" -Quiet -ErrorAction SilentlyContinue) { $said = $true; break } }
+          Get-Content $Log, "$Log.err" -ErrorAction SilentlyContinue
+          if (-not (Select-String -Path $Log -Pattern "is running at" -Quiet)) { exit 1 }
+          '@ | Out-File C:\dl\start.ps1
       - name: First start (start-gta.cmd)
         shell: pwsh
-        run: |
-          $env:GTA_LITE_NO_BROWSER = "1"
-          Start-Process -FilePath cmd.exe -ArgumentList "/c", "`"$env:PKGDIR\start-gta.cmd`" > C:\GTA\start1.log 2>&1" -WindowStyle Hidden
-          $ok = $false
-          for ($i = 0; $i -lt 120; $i++) { Start-Sleep 3; if (Select-String -Path C:\GTA\start1.log -Pattern "is running at" -Quiet -ErrorAction SilentlyContinue) { $ok = $true; break }; if (Select-String -Path C:\GTA\start1.log -Pattern "Stopped:" -Quiet -ErrorAction SilentlyContinue) { break } }
-          Get-Content C:\GTA\start1.log
-          if (-not $ok) { exit 1 }
+        run: C:\dl\start.ps1 $env:PKGDIR C:\logs\start1.log
       - name: Walk (Edge)
         shell: pwsh
         run: |
           $port = (Get-Content "$env:PKGDIR\data\settings.json" | ConvertFrom-Json).port
-          $env:GTA_APP_DIR = "$env:PKGDIR\app"; $env:PW_CHANNEL = "msedge"
+          $env:GTA_APP_DIR = "$env:PKGDIR\app"
           $env:GTA_DEMO_CSV = "$env:PKGDIR\demo-files\redaction\inputs\worker-extract.csv"
-          & "$env:PKGDIR\runtime\node\node.exe" C:\dl\gta-lite-selftest.mjs "http://127.0.0.1:$port" C:\GTA\shots
-      - name: Stop, start again, stop
-        if: always()
+          & "$env:PKGDIR\runtime\node\node.exe" C:\dl\walk.mjs "http://127.0.0.1:$port" C:\logs\shots
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      # each step is tried although one before it failed: one run shows all there is to see
+      - name: The jobs with files - a redaction, landings, places, reports, an upload, candidates, a PDF (Edge)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $port = (Get-Content "$env:PKGDIR\data\settings.json" | ConvertFrom-Json).port
+          $env:GTA_APP_DIR = "$env:PKGDIR\app"
+          & "$env:PKGDIR\runtime\node\node.exe" C:\dl\flows-walk.mjs "http://127.0.0.1:$port" "$env:HOMEDIR\flows"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Stop (stop-gta.cmd) - nothing is left running - and start again
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           cmd /c "echo.| `"$env:PKGDIR\stop-gta.cmd`""
-          $env:GTA_LITE_NO_BROWSER = "1"
-          Start-Process -FilePath cmd.exe -ArgumentList "/c", "`"$env:PKGDIR\start-gta.cmd`" > C:\GTA\start2.log 2>&1" -WindowStyle Hidden
-          $ok = $false
-          for ($i = 0; $i -lt 60; $i++) { Start-Sleep 3; if (Select-String -Path C:\GTA\start2.log -Pattern "is running at" -Quiet -ErrorAction SilentlyContinue) { $ok = $true; break } }
-          Get-Content C:\GTA\start2.log
+          Start-Sleep 3
+          $left = Get-Process postgres, node, python -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*\pgsql\bin\*" -or $_.Path -like "*\runtime\*" }
+          if ($left) { Write-Host "left running:"; $left | Format-Table Id, Path; exit 1 }
+          C:\dl\start.ps1 $env:PKGDIR C:\logs\start2.log
+      - name: A newer version beside it - waits for the older one, then takes the data over
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          robocopy $env:PKGDIR $env:NEWER /E /MT:16 /XD "$env:PKGDIR\data" /NFL /NDL /NJH /NP | Out-Null   # its exit codes below 8 are good
+          & "$env:NEWER\runtime\node\node.exe" "$env:NEWER\runtime\launcher.mjs" start 2>&1 | Tee-Object C:\logs\newer1.log
+          if (-not (Select-String -Path C:\logs\newer1.log -Pattern "is still running" -Quiet) -or (Test-Path "$env:NEWER\data")) { Write-Host "it did not wait for the older version"; exit 1 }
           cmd /c "echo.| `"$env:PKGDIR\stop-gta.cmd`""
-          if (-not $ok) { exit 1 }
+          $before = (Get-ChildItem "$env:PKGDIR\data" -Recurse -File | Measure-Object -Property Length -Sum)
+          C:\dl\start.ps1 $env:NEWER C:\logs\newer2.log
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (-not (Select-String -Path C:\logs\newer2.log -Pattern "Taking over your data from" -Quiet)) { Write-Host "it did not take the data over"; exit 1 }
+          $after = (Get-ChildItem "$env:PKGDIR\data" -Recurse -File | Measure-Object -Property Length -Sum)
+          if ($before.Count -ne $after.Count -or $before.Sum -ne $after.Sum) { Write-Host "the older version's data changed: $($before.Count) / $($after.Count) files"; exit 1 }
+          $port = (Get-Content "$env:NEWER\data\settings.json" | ConvertFrom-Json).port
+          $released = (Invoke-RestMethod "http://127.0.0.1:$port/api/reports" | ConvertTo-Json -Depth 8 -Compress)
+          if ($released -notmatch "REQ-900101" -or $released -notmatch "REQ-908812") { Write-Host "the released requisitions did not come along: $released"; exit 1 }
+          Write-Host "both released requisitions are there"
+      - name: Begin fresh (reset-gta.cmd) - nothing is taken over again
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          cmd /c "echo yes| `"$env:NEWER\reset-gta.cmd`""
+          C:\dl\start.ps1 $env:NEWER C:\logs\fresh.log
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (Select-String -Path C:\logs\fresh.log -Pattern "Taking over" -Quiet) { Write-Host "it took the old data over again"; exit 1 }
+          cmd /c "echo.| `"$env:NEWER\stop-gta.cmd`""
+      - name: A folder the database cannot use is refused with a sentence (a drive without short names)
+        if: ${{ !cancelled() && matrix.person == 'other letters' }}
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $there = "D:\软件 Łukasz"
+          robocopy "$env:NEWER\runtime" "$there\runtime" /E /MT:16 /NFL /NDL /NJH /NP | Out-Null
+          & "$there\runtime\node\node.exe" "$there\runtime\launcher.mjs" start 2>&1 | Tee-Object C:\logs\refused.log
+          if (-not (Select-String -Path C:\logs\refused.log -Pattern "Move this folder" -Quiet)) { exit 1 }
+          exit 0
       - name: Logs
         if: always()
         shell: pwsh
         run: |
-          foreach ($f in "app", "worker", "postgres") { Write-Host "===== $f.log"; Get-Content "$env:PKGDIR\data\logs\$f.log" -Tail 120 -ErrorAction SilentlyContinue }
+          foreach ($d in $env:PKGDIR, $env:NEWER) { foreach ($f in "app", "worker", "postgres") { Write-Host "===== $d $f.log"; Get-Content "$d\data\logs\$f.log" -Tail 60 -ErrorAction SilentlyContinue } }
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
-          name: gta-lite-test
+          name: gta-lite-test-${{ matrix.person }}
           path: |
-            C:\GTA\shots
-            C:\GTA\*.log
+            C:\logs
+            ${{ matrix.home }}\flows\*.png
           if-no-files-found: ignore
