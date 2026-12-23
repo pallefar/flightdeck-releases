@@ -48,13 +48,14 @@ jobs:
           Set-Location $env:HOMEDIR; tar -xf "C:\dl\${{ inputs.zip }}"
           $pkg = Get-ChildItem $env:HOMEDIR -Directory -Filter "gta-lite-*" | Select-Object -First 1
           "PKGDIR=$($pkg.FullName)" | Out-File -Append $env:GITHUB_ENV
-          # start-gta.cmd in a window of its own, until it says that it runs
+          # start-gta.cmd in a window of its own, until it says that it runs. cmd writes the log: with PowerShell's own redirection the app
+          # would end together with the step that started it
           @'
           param([string]$Folder, [string]$Log, [int]$Seconds = 360)
-          Start-Process -FilePath "$Folder\start-gta.cmd" -WorkingDirectory $Folder -RedirectStandardOutput $Log -RedirectStandardError "$Log.err" -WindowStyle Hidden
+          Start-Process -FilePath cmd.exe -ArgumentList "/c", "`"`"$Folder\start-gta.cmd`" > `"$Log`" 2>&1`"" -WorkingDirectory $Folder -WindowStyle Hidden
           $said = $false
-          for ($i = 0; $i -lt $Seconds; $i += 3) { Start-Sleep 3; if (Select-String -Path $Log, "$Log.err" -Pattern "is running at|Stopped:|unexpectedly" -Quiet -ErrorAction SilentlyContinue) { $said = $true; break } }
-          Get-Content $Log, "$Log.err" -ErrorAction SilentlyContinue
+          for ($i = 0; $i -lt $Seconds; $i += 3) { Start-Sleep 3; if (Select-String -Path $Log -Pattern "is running at|Stopped:|unexpectedly" -Quiet -ErrorAction SilentlyContinue) { $said = $true; break } }
+          Get-Content $Log -ErrorAction SilentlyContinue
           if (-not (Select-String -Path $Log -Pattern "is running at" -Quiet)) { exit 1 }
           '@ | Out-File C:\dl\start.ps1
       - name: First start (start-gta.cmd)
