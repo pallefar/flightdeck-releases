@@ -186,7 +186,8 @@ jobs:
           Write-Host "installed first: $first, runs now: $now"
           if ((Select-String -Path $log -Pattern "\[server\] ready at").Count -le $ready -or $now -ne $first) { exit 1 }
           if (Test-Path "$env:APPDIR.previous") { Write-Host "the previous version is not in its place"; exit 1 }
-          taskkill /F /T /IM "GTA Intelligence.exe" | Out-Null
+          # one of its processes is often gone already: that leaves an error behind which is none
+          taskkill /F /T /IM "GTA Intelligence.exe" 2>$null | Out-Null; $global:LASTEXITCODE = 0
       - name: Logs
         if: always()
         shell: pwsh
