@@ -1,0 +1,31 @@
+name: GTA local Windows test
+# The batch files of the local test package (Docker Desktop) on real Windows: start.cmd with a stand-in for docker.exe, because GitHub's Windows
+# runners cannot run the Linux images. The first start, a later one, a new version that takes the settings over from the older folder (also from
+# folders with brackets, & and letters of other languages), and that folder gone. The checks: start-cmd-test.ps1.
+# tools/gta-local-package/windows-test.sh in the source makes the release `tag`, runs this and deletes it again.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag holding the scripts'
+        required: true
+      zip:
+        description: 'Zip asset name'
+        required: true
+permissions:
+  contents: read
+jobs:
+  scripts:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: start.cmd, with everything that can go differently
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force C:\dl, C:\package | Out-Null
+          gh release download "${{ inputs.tag }}" -R "${{ github.repository }}" -D C:\dl -p "${{ inputs.zip }}" -p "start-cmd-test.ps1"
+          tar -xf "C:\dl\${{ inputs.zip }}" -C C:\package
+          C:\dl\start-cmd-test.ps1 C:\package
+          exit $LASTEXITCODE
